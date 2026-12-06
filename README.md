@@ -12,7 +12,7 @@ pip install -r requirements.txt
 uvicorn src.main:app
 ```
 
-Open http://127.0.0.1:8000/docs.
+Open the API documentation locally at http://127.0.0.1:8000/docs after starting the server.
 
 ## Run tests
 
