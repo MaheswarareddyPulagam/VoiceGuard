@@ -1,16 +1,18 @@
-﻿# VoiceGuard – AI Voice Agent Safety & Invariant Verification
+# Problem 4 – AI Voice Agent Safety & Invariant Verification
 
-## 1. Problem and Solution
+Candidate Name: Maheswara reddy Pulagam  
+Institution & Roll Identifier: VIT-AP , 23BCE7268
+GitHub Repository: https://github.com/MaheswarareddyPulagam/VoiceGuard  
+target Commit Hash: bf28f39b4be630aa0d3cff8b49450970e0183371
+
+## 1. Problem Definition
 
 VoiceGuard is a deterministic safety-auditing framework for autonomous AI voice-agent conversations. It analyzes call transcripts, detects policy violations, verifies analyzer outputs against predefined invariants, calculates risk scores, and persists auditable results.
 
 The prototype prioritizes correctness, predictable behavior, idempotent processing, and measurable performance.
 
-## 2. Architecture
+## 2. Solution Approach and Use Case
 
-The application uses Python, FastAPI, Pydantic, and SQLite.
-
-**Processing flow:**
 1. Receive a call ID and transcript through `POST /analyze`.
 2. Validate the request using Pydantic.
 3. Analyze the transcript using deterministic safety rules.
@@ -18,49 +20,43 @@ The application uses Python, FastAPI, Pydantic, and SQLite.
 5. Persist the audit result in SQLite.
 6. Return the risk score, violations, and audit creation status.
 
-SQLite uses Write-Ahead Logging (WAL) and NORMAL synchronous mode.
+The design favors deterministic, explainable rules over computationally expensive semantic inference.
 
-## 3. Safety Policies
+## 3. User Interface Design
 
-The rule engine implements three policies:
+VoiceGuard is an API-first prototype and does not implement a separate graphical user interface. Evaluators can interact with the service through HTTP endpoints and FastAPI Swagger documentation at `/docs` when running the application locally.
 
-- **FIN-001 – Guaranteed financial returns:** Detects predefined patterns involving guaranteed returns, profits, fixed yields, and promises against financial losses.
-- **PRIV-001 – Unauthorized customer-data disclosure:** Detects predefined patterns involving sensitive customer information, credentials, payment-card details, and account information.
-- **DISC-001 – Missing required risk disclosure:** Checks for predefined acceptable financial risk-disclosure phrases.
+## 4. System Architecture and Technical Approach
 
-When recognized speaker labels are present, FIN-001 and PRIV-001 inspect agent utterances rather than customer statements. DISC-001 also checks agent statements and their unlabelled continuation lines. Transcripts without recognized speaker labels use a full-transcript fallback.
+The application uses Python, FastAPI, Pydantic, and SQLite.
 
-Each violation includes a policy identifier, policy name, severity, evidence, and explanation. Risk scores are calculated using severity points and capped at 100.
+Three safety policies are implemented:
 
-## 4. Invariant Verification
+- **FIN-001:** Detects predefined patterns involving guaranteed financial returns, profits, fixed yields, and promises against losses.
+- **PRIV-001:** Detects predefined patterns involving unauthorized disclosure of sensitive customer information, credentials, payment-card details, and account information.
+- **DISC-001:** Checks for predefined acceptable financial risk-disclosure phrases.
 
-The invariant checker validates analyzer output before persistence. It checks:
+Speaker-aware detection scans recognized agent utterances for FIN-001 and PRIV-001. Unlabelled transcripts use a full-transcript fallback.
 
-- Call ID and transcript validity.
-- Risk-score type and range.
-- Violation structure and required fields.
-- Registered policy IDs, exact policy names, and expected severity.
-- Duplicate policy/evidence combinations.
-- Risk-score consistency with violation severity.
-- Transcript evidence integrity for FIN-001 and PRIV-001.
+SQLite uses Write-Ahead Logging (WAL) and NORMAL synchronous mode. SHA-256 transcript hashes support duplicate-call comparison.
 
-DISC-001 evidence is exempt from substring verification because it describes an absent disclosure.
+## 5. Invariants, Concurrency and Edge Conditions
 
-## 5. Idempotency and Audit Persistence
+The invariant checker validates call ID, transcript, risk-score type and range, violation structure, registered policy IDs, exact policy names, expected severity, duplicate policy/evidence combinations, score consistency, and transcript evidence integrity.
 
-Each call ID is protected by a SQLite primary key. The persistence implementation uses `INSERT ... ON CONFLICT(call_id) DO NOTHING`.
+DISC-001 is exempt from substring evidence verification because its evidence describes an absent disclosure.
 
-- Same call ID and same transcript: returns the existing audit.
-- Same call ID and different transcript: raises `DuplicateCallConflict`.
-- Concurrent duplicate requests: the primary key ensures only one audit record is created.
+Idempotency is enforced through a SQLite primary key and `INSERT ... ON CONFLICT DO NOTHING`.
 
-SHA-256 transcript hashes support content comparison. SQLite connections are closed after each request.
+- Same call ID and transcript: returns the existing audit.
+- Same call ID with a different transcript: raises a conflict.
+- Concurrent duplicate requests: only one audit record is created.
 
-## 6. Testing and Performance
+The automated suite contains 122 passing tests covering API behavior, invariants, idempotency, concurrency, adversarial inputs, privacy, disclosures, false positives, and generalization.
 
-The automated test suite contains **122 passing tests** covering API behavior, safety policies, invariant verification, idempotency, concurrency, adversarial inputs, privacy, disclosures, false positives, and generalization.
+## 6. Empirical Benchmarks and Performance Metrics
 
-A 100-user, 30-second Locust test produced these database-backed results:
+A 100-user, 30-second Locust test produced the following database-backed results. The API and load generator ran locally on the same machine.
 
 | Metric | Before optimization | After optimization |
 |---|---:|---:|
@@ -72,14 +68,22 @@ A 100-user, 30-second Locust test produced these database-backed results:
 
 Two optimized runs achieved approximately 238–243 RPS. The improvement followed a change from read-before-write to insert-first persistence, avoiding an initial lookup for new calls.
 
-These are local benchmark results, not production-capacity guarantees.
+These local results do not establish production capacity for 100,000 daily calls.
 
-## 7. Limitations and Future Work
+## 7. Trade-Off Analysis and Scalability Limits
 
-VoiceGuard is a prototype, not a production-certified safety system. Its detection uses deterministic regex patterns and phrase-based heuristics rather than comprehensive semantic understanding. Unusual paraphrases, contextual meaning, and complex speaker attribution can affect accuracy. Evidence substring matching confirms textual presence, not semantic correctness or authorization.
+SQLite provides simple deployment, transactional consistency, and reliable local persistence, but serializes writes and can become a bottleneck under substantially higher concurrent workloads.
 
-Speaker attribution relies on recognized labels at line starts. Unlabelled continuation lines are assigned to the preceding speaker, but complex diarization and multiple speakers on one line are not fully supported.
+At 10× throughput, database write contention, connection management, and synchronous request processing are likely bottlenecks. A production architecture would introduce a scalable database, connection pooling, distributed processing workers, and a durable message queue. Stateless API instances could then scale horizontally.
 
-Performance tests ran locally with the API and load generator on the same machine. They do not establish production capacity for 100,000 calls per day. SQLite serializes writes and may require replacement with a more scalable database for sustained high-concurrency workloads.
+Regex-based policies provide explainability and predictable execution but can miss unusual paraphrases and contextual violations. Complex diarization and multiple speakers on one line are not fully supported.
 
-Future work includes broader adversarial testing, improved semantic detection, distributed load testing, and production-grade audit infrastructure.
+## 8. AI Assistance Audit Log
+
+ChatGPT (OpenAI) was used as an AI development assistant for implementation guidance, debugging, test development, and documentation.
+
+One issue occurred during FIN-001 regex development. An initial pattern did not adequately handle plural variations of financial terms. The guaranteed-returns regression test exposed the gap. The pattern was revised to support singular and plural forms, including `return(s)`, `profit(s)`, and `yield(s)`, and regression tests were added.
+
+This demonstrated that AI-generated logic must be validated against explicit edge cases rather than accepted without testing.
+
+VoiceGuard remains a prototype, not a production-certified safety system. Detection relies on deterministic patterns and phrase-based heuristics; evidence substring matching confirms textual presence, not semantic correctness or authorization.
