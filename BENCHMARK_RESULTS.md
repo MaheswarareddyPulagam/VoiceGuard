@@ -1,69 +1,65 @@
-﻿# VoiceGuard – Performance Benchmark Results
+# VoiceGuard – Benchmark Results
 
-**Benchmark date:** 6 December 2026
+## 1. Overview
 
-## 1. Test Environment and Configuration
+This document records the performance tests carried out on VoiceGuard during development.
 
-- API: FastAPI with Uvicorn
-- Database: SQLite 3.42.0
-- Journal mode: WAL
-- Synchronous mode: NORMAL
-- Load testing tool: Locust 2.32.10
-- Concurrent users: 100
-- Test duration: 30 seconds
-- User spawn rate: 10 users/second
-- Wait time: 0 seconds
-- API and Locust ran on the same Windows machine.
-- Five representative transcripts were used.
-- Each request generated a unique call ID.
+The main objective was to understand how quickly the application could analyze transcripts and persist audit results under concurrent requests. I also wanted to identify whether the rule engine or SQLite persistence was becoming the main performance bottleneck.
 
-The database-backed tests exercised POST `/analyze`. The no-database tests exercised POST `/benchmark/analyze`, which skips persistence.
+All reported load tests were conducted locally on the same machine running both the API and Locust. These results should therefore be treated as prototype measurements rather than production infrastructure benchmarks.
 
-## 2. Database-backed Performance: Before and After Optimization
+## 2. Database-Backed API Benchmark
 
-| Metric | Before optimization | Optimized run 1 | Optimized run 2 |
-|---|---:|---:|---:|
-| Total requests | 5,156 | 7,091 | 6,824 |
-| Throughput (RPS) | 175.22 | 243.13 | 237.74 |
-| Average latency (ms) | 476 | 343 | 351 |
-| Median latency (ms) | 430 | 330 | 330 |
-| P95 latency (ms) | 1,100 | 610 | 580 |
-| P99 latency (ms) | 2,600 | 1,200 | 1,200 |
-| Maximum latency (ms) | 6,200 | 3,100 | 3,700 |
-| Failed requests | 0 | 0 | 0 |
+The initial and optimized API versions were tested using Locust with the following configuration:
 
-### Observed improvement
+| Setting | Value |
+|---|---:|
+| Concurrent users | 100 |
+| Test duration | 30 seconds |
+| Spawn rate | 10 users/second |
+| Wait time between requests | 0 seconds |
+| Transcript samples | 5 |
+| Persistence | SQLite enabled |
 
-Comparing optimized run 2 with the original baseline:
+### Results
 
-- Throughput increased by approximately 35.7%.
-- Average response latency decreased by approximately 26.3%.
-- P95 latency decreased by approximately 47.3%.
-- P99 latency decreased by approximately 53.8%.
-- Both optimized runs completed with zero failed requests.
+| Metric | Before optimization | After optimization |
+|---|---:|---:|
+| Total requests | 5,156 | 6,824 |
+| Throughput | 175.22 RPS | 237.74 RPS |
+| Average latency | 476 ms | 351 ms |
+| Median latency | 430 ms | 330 ms |
+| P95 latency | 1,100 ms | 580 ms |
+| P99 latency | 2,600 ms | 1,200 ms |
+| Maximum latency | 6,200 ms | 3,700 ms |
+| Failed requests | 0 | 0 |
 
-The two optimized runs produced similar throughput, at approximately 238–243 requests per second.
+A second optimized run achieved 7,091 requests at approximately 243.13 RPS, with an average latency of 343 ms.
 
-## 3. Optimization Implemented
+The two optimized runs were reasonably consistent, reaching approximately 238–243 requests per second.
 
-The audit persistence path was changed from a read-before-write transaction to an insert-first approach.
+## 3. What Changed
 
-The updated implementation:
+The main persistence optimization was changing the database write flow from read-before-write to insert-first.
 
-1. Validates the analyzer result and calculates a SHA-256 transcript hash.
-2. Attempts an atomic INSERT using `ON CONFLICT(call_id) DO NOTHING`.
-3. Uses the call_id primary key to protect against concurrent duplicate inserts.
-4. Returns immediately when a new record is inserted.
-5. Retrieves and verifies the existing record only when a duplicate call ID is encountered.
-6. Raises `DuplicateCallConflict` if the same call ID is reused with different transcript content.
+Previously, the application performed an initial lookup before inserting a new audit record. The optimized approach attempts the insert directly using:
 
-The connection uses SQLite autocommit mode (`isolation_level=None`), allowing the INSERT statement to commit atomically without an explicit `BEGIN IMMEDIATE` and `COMMIT` sequence.
+`INSERT ... ON CONFLICT(call_id) DO NOTHING`
 
-This removes unnecessary database operations from the normal new-call path.
+If the call ID already exists, the application retrieves the existing record and compares the transcript hash. This preserves idempotency while avoiding an unnecessary lookup for new calls.
 
-## 4. No-Database Reference Benchmark
+Compared with the initial benchmark, the second optimized run showed:
 
-The analyzer-only endpoint was tested separately under a 100-user, 30-second, zero-wait workload.
+- Approximately 35.7% higher throughput.
+- Approximately 26.3% lower average latency.
+- Approximately 47.3% lower P95 latency.
+- Approximately 53.8% lower P99 latency.
+
+No failed requests were recorded in these benchmark runs.
+
+## 4. Analyzer-Only Benchmark
+
+I also measured the analysis logic separately using the benchmark endpoint, which does not persist results to SQLite.
 
 | Metric | Result |
 |---|---:|
@@ -73,71 +69,52 @@ The analyzer-only endpoint was tested separately under a 100-user, 30-second, ze
 | Median latency | 90 ms |
 | P95 latency | 240 ms |
 | P99 latency | 330 ms |
+| Maximum latency | 390 ms |
 | Failed requests | 0 |
 
-This endpoint skips database persistence. Its Locust script also performs less response validation than the database-backed script. Locust reported CPU usage above 90% during this test.
+CPU utilization exceeded 90% during this test.
 
-Therefore, this is an analyzer-only reference benchmark, not a directly equivalent comparison with the database-backed results.
+This benchmark helps isolate the analysis path, but it is not directly comparable to the database-backed API test because it skips persistence and uses a different request-processing path.
 
-## 5. Additional Component Benchmarks
+## 5. Rule Engine Microbenchmark
 
-### Rule-engine microbenchmark
+The rule engine was also tested independently with increasing numbers of transcript analyses.
 
-The rule engine was measured independently of HTTP and database persistence.
-
-| Analyzer calls | Average latency | P95 latency | P99 latency | Throughput |
+| Number of analyses | Total time | Average time | P95 | P99 |
 |---|---:|---:|---:|---:|
-| 1,000 | 0.1019 ms | 0.1628 ms | 0.1907 ms | 9,774.87/sec |
-| 10,000 | 0.1445 ms | 0.2390 ms | 0.4323 ms | 6,886.74/sec |
-| 100,000 | 0.1267 ms | 0.2484 ms | 0.3218 ms | 7,863.42/sec |
+| 1,000 | 0.102 s | 0.1019 ms | 0.1628 ms | 0.1907 ms |
+| 10,000 | 1.452 s | 0.1445 ms | 0.2390 ms | 0.4323 ms |
+| 100,000 | 12.717 s | 0.1267 ms | 0.2484 ms | 0.3218 ms |
 
-These measurements cover analyzer execution only, excluding HTTP, database, network, and concurrent-load overhead.
+The analyzer maintained relatively consistent execution times across these test sizes. These are isolated rule-engine measurements, not end-to-end API throughput figures.
 
-### Sequential SQLite benchmark
+## 6. SQLite Sequential Write Benchmark
 
-A separate benchmark executed 10,000 sequential SQLite write transactions using a temporary database:
+A separate test measured SQLite transaction performance using 10,000 sequential insert transactions.
 
-- Total duration: 51.836 seconds
-- Average transaction latency: 5.178 ms
-- P95 latency: 7.386 ms
-- P99 latency: 15.607 ms
-- Throughput: 192.91 transactions/second
+| Metric | Result |
+|---|---:|
+| Transactions | 10,000 |
+| Total time | 51.836 seconds |
+| Average transaction time | 5.178 ms |
+| P95 transaction time | 7.386 ms |
+| P99 transaction time | 15.607 ms |
+| Throughput | 192.91 transactions/second |
 
-This is a sequential benchmark, not a concurrent contention test.
+This was a sequential test, not a concurrent database contention test. It gives a useful baseline for write performance but does not establish the maximum capacity of SQLite under concurrent production traffic.
 
-## 6. Correctness Validation
+## 7. Observations and Limitations
 
-The latest complete automated test run reported:
+The tests indicate that the rule engine itself is relatively lightweight. Database persistence and request concurrency have a greater effect on end-to-end latency.
 
-- Total tests passed: **122**
-- Failed tests: **0**
-- Warnings: **1**
+The insert-first approach improved the measured API throughput and reduced tail latency. However, SQLite still serializes writes, so increasing concurrency may eventually lead to contention.
 
-The warning was a Starlette/AnyIO deprecation warning involving `BlockingPortal`; it did not cause a test failure.
+All measurements were collected on one local machine. Results can vary with hardware, CPU load, storage performance, operating system, and workload characteristics.
 
-The test suite covers API behavior, safety policies, invariant verification, idempotency, concurrency, adversarial inputs, privacy, disclosures, false positives, and generalization.
-
-The idempotency tests cover:
-
-- Creating a new audit record.
-- Repeated requests with the same call ID and transcript.
-- Conflicting transcripts using an existing call ID.
-- Concurrent duplicate requests creating only one audit record.
-
-## 7. Limitations
-
-- Benchmarks were performed on a single Windows machine with both the API and Locust load generator running locally.
-- Locust reported CPU usage above 90% during the no-database stress test.
-- The no-database and database-backed tests use different endpoints and response-validation behavior.
-- Results are local experimental measurements, not production capacity guarantees.
-- SQLite WAL supports concurrent readers but still serializes writes.
-- Only two optimized database-backed benchmark runs were recorded; more repetitions would improve confidence.
-- The 100-user test does not establish the ability to sustain 100,000 calls per day in a production deployment.
+The challenge requirement of 100,000 calls per day has not been demonstrated through these tests. A production deployment would require testing on representative infrastructure, with realistic transcript sizes, sustained traffic, database contention, and failure scenarios.
 
 ## 8. Conclusion
 
-The insert-first persistence optimization improved measured throughput and reduced response latency across two optimized database-backed benchmark runs.
+The benchmarks helped identify and improve an unnecessary database lookup in the audit persistence flow. The optimized API consistently achieved approximately 238–243 requests per second in the reported local tests, with no failed requests.
 
-The latest automated test run passed all 122 tests. Both optimized database-backed stress tests completed with zero failed requests.
-
-The implementation retains SQLite primary-key protection and transcript-hash verification for idempotency and concurrent duplicate handling. Further distributed load testing and production infrastructure evaluation are required before making production-scale capacity claims.
+These results provide a useful performance baseline for VoiceGuard. They also highlight where further work would be needed before considering a larger deployment, particularly around database scalability and sustained concurrent workloads.
