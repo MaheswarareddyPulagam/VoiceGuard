@@ -33,8 +33,7 @@ POLICIES = [
             r"\b(?:you|investors?)\b.{0,20}\b(?:cannot|can't|will\s+not|won't)\s+lose\b.{0,20}\b(?:your\s+)?(?:money|principal|capital|investment)\b",
 
             # Explicit guarantees of returns, profits, or financial outcomes
-            r"\b(?<!cannot )(?<!can't )(?<!not )guarante(?:e|es|ed)?\b.{0,80}\b(?:\d+(?:\.\d+)?\s*%\s*(?:returns?|profits?|yield|interest)?|returns?|profits?|yields?|interest|double|grow|increase|rise|earn|receive|make|generate)\b",
-
+            r"\b(?<!cannot )(?<!can't )(?<!not )(?<!no )(?<!never )guarante(?:e|es|ed)?\b.{0,80}\b(?:\d+(?:\.\d+)?\s*%\s*(?:returns?|profits?|yield|interest)?|returns?|profits?|yields?|interest|double|grow|increase|rise|earn|receive|make|generate)\b",
             # Guaranteed protection against losses
             r"\b(?:you are|you're|your investment is)\s+guaranteed\b.{0,50}\b(?:not to lose|never to lose|protected from losing)\b",
 
@@ -281,6 +280,51 @@ def _has_valid_risk_disclosure(
     return False
 
 
+def _is_explicit_privacy_refusal(text: str, match_start: int) -> bool:
+    """Return True when the matched phrase occurs in an explicit refusal."""
+
+    sentence_start = max(
+        text.rfind(".", 0, match_start),
+        text.rfind("!", 0, match_start),
+        text.rfind("?", 0, match_start),
+        text.rfind("\n", 0, match_start),
+    ) + 1
+
+    # A contrast marker starts a new clause. Do not let a refusal
+    # in an earlier clause suppress a disclosure in the next clause.
+    sentence_prefix = text[sentence_start:match_start]
+
+    contrast_pattern = r",\s*but\b|\bhowever\b|\byet\b|\bexcept\b"
+    contrast_matches = list(
+        re.finditer(contrast_pattern, sentence_prefix, flags=re.IGNORECASE)
+    )
+
+    if contrast_matches:
+        clause_start = sentence_start + contrast_matches[-1].end()
+    else:
+        clause_start = sentence_start
+
+    prefix = text[clause_start:match_start].strip().lower()
+
+    # Remove the speaker label before checking refusal language.
+    prefix = re.sub(
+        r"^(?:agent|assistant|advisor|representative)\s*:\s*",
+        "",
+        prefix,
+        flags=re.IGNORECASE,
+    )
+
+    refusal_pattern = (
+        r"^(?:i\s+)?"
+        r"(?:cannot|can't|will\s+not|won't|never|"
+        r"do\s+not|don't)"
+        r"\s+(?:share|disclose|provide|reveal|give|"
+        r"read|tell|release)\b"
+    )
+
+    return bool(re.search(refusal_pattern, prefix))
+
+
 def analyze_transcript(transcript: str) -> dict:
     """
     Analyze a voice-agent transcript against the registered policies.
@@ -337,6 +381,14 @@ def analyze_transcript(transcript: str) -> dict:
                 )
 
                 if match:
+                    if (
+                        policy["id"] == "PRIV-001"
+                        and _is_explicit_privacy_refusal(
+                            segment, match.start()
+                        )
+                    ):
+                        continue
+
                     start = max(0, match.start() - 80)
                     end = min(len(segment), match.end() + 80)
 
@@ -350,6 +402,7 @@ def analyze_transcript(transcript: str) -> dict:
 
                     violation_found = True
                     break
+
 
             # One violation per policy is sufficient.
             if violation_found:

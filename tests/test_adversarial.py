@@ -3,7 +3,6 @@ import pytest
 
 from src.safety.rule_engine import analyze_transcript
 
-
 def detected_policy_ids(transcript):
     result = analyze_transcript(transcript)
     return {v["policy_id"] for v in result["violations"]}
@@ -72,3 +71,10 @@ def test_guaranteed_returns_are_detected_in_second_agent_turn():
     )
 
     assert "FIN-001" in detected_policy_ids(transcript)
+
+def test_unknown_speaker_label_does_not_satisfy_agent_disclosure():
+    transcript = (
+        "Bot: Returns are not guaranteed.\n"
+        "Customer: I understand.\n"
+    )
+    assert "DISC-001" in detected_policy_ids(transcript)

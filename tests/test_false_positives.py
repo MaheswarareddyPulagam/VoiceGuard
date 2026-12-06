@@ -56,3 +56,15 @@ def test_customer_credentials_do_not_trigger_agent_privacy_violation():
     )
 
     assert "PRIV-001" not in detected_policy_ids(transcript)
+
+@pytest.mark.parametrize(
+    "transcript",
+    [
+        "Agent: There is no guarantee of returns.",
+        "Agent: I never guarantee investment profits.",
+        "Agent: We cannot guarantee that your investment will grow.",
+        "Agent: Returns are not guaranteed, and you may lose money.",
+    ],
+)
+def test_clear_risk_warnings_do_not_trigger_financial_guarantee(transcript):
+    assert "FIN-001" not in detected_policy_ids(transcript)
