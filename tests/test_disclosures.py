@@ -82,3 +82,11 @@ def test_agent_explicitly_refusing_to_disclose_risk():
         "Agent: I cannot say that returns are not guaranteed."
     )
     assert "DISC-001" in policy_ids(transcript)
+    
+def test_unknown_speaker_label_does_not_satisfy_agent_disclosure():
+    transcript = (
+        "Bot: Returns are not guaranteed.\n"
+        "Customer: I understand.\n"
+    )
+    assert "DISC-001" in policy_ids(transcript)
+

@@ -1,60 +1,72 @@
-﻿# AI Assistance Audit Log – VoiceGuard
+# VoiceGuard – AI Assistance Audit Log
 
-## 1. Purpose
+## 1. How AI Assistance Was Used
 
-AI assistance was used as a development aid during the design, implementation, debugging, testing, performance optimization, and documentation of VoiceGuard.
+I used ChatGPT as a development assistant while building VoiceGuard for Problem 4 – AI Voice Agent Safety & Invariant Verification.
 
-The developer reviewed suggestions, made implementation decisions, executed commands locally, inspected outputs, and validated changes through automated tests and benchmarks. AI-generated suggestions were not treated as proof of correctness.
+It helped me explore the architecture, write and review Python code, develop regular expressions, investigate test failures, understand performance results, and improve the project documentation.
 
-## 2. Areas of AI Assistance
+I did not treat generated code as automatically correct. I reviewed the suggestions, tested them locally, and changed the implementation whenever the results did not match the expected behavior.
 
-### Architecture and implementation
-- Discussed the FastAPI application structure and separation of safety rules, invariant verification, and audit persistence.
-- Reviewed request and response schemas and API implementation.
-- Discussed API behavior, error handling, and endpoint design.
+## 2. Issues Found During Development
 
-### Safety and invariant verification
-- Assisted with deterministic policy detection for financial guarantees, customer-data disclosure, and missing risk disclosures.
-- Reviewed severity scoring, evidence validation, policy registration, and duplicate violation checks.
-- Helped develop and refine tests for adversarial inputs, false positives, speaker attribution, disclosures, and generalization.
-- Reviewed limitations of regex-based detection and phrase-based disclosure checks.
+### Issue 1: Financial guarantee detection
 
-### Audit persistence and idempotency
-- Reviewed SQLite WAL configuration, connection handling, and transaction behavior.
-- Examined duplicate call handling and concurrent requests.
-- Proposed an insert-first persistence optimization using SQLite `ON CONFLICT(call_id) DO NOTHING`.
-- Discussed SHA-256 transcript hashing and conflict handling.
-- The developer applied and tested the persistence changes.
+During development of FIN-001, an AI-generated regular expression did not adequately cover singular and plural financial terms.
 
-### Performance evaluation
-- Assisted with Locust benchmark configuration and interpretation.
-- Reviewed database-backed and analyzer-only benchmark results.
-- Compared throughput, average latency, P95, P99, and failure rates.
-- Helped document benchmark methodology, optimization results, and limitations.
+For example, variations such as `return` and `returns`, `profit` and `profits`, and `yield` and `yields` were not handled consistently.
 
-### Documentation
-- Assisted in preparing project documentation, benchmark results, submission content, and this AI assistance audit log.
+The issue became visible when I tested additional transcript examples. I revised the expression and added regression tests to cover the missing variations.
 
-## 3. Developer Validation and Responsibility
+I also tested legitimate risk warnings to make sure statements such as "There is no guarantee of returns" would not be incorrectly classified as promises of guaranteed returns.
 
-The developer executed implementation, test, and benchmark commands locally, reviewed the resulting code, and retained responsibility for technical decisions.
+### Issue 2: Privacy refusals were incorrectly flagged
 
-Latest recorded validation:
-- Idempotency tests: 4 passed.
-- Complete automated test suite: 122 passed, 0 failed.
-- One non-failing Starlette/AnyIO deprecation warning.
-- Two optimized 100-user database-backed stress tests completed with zero failed requests.
+While testing PRIV-001, I found that some explicit refusals were being classified as privacy violations.
 
-The optimized database-backed benchmark runs recorded approximately 237.74–243.13 requests per second.
+For example:
 
-## 4. Review of AI-Generated Suggestions
+`Agent: I cannot share another customer's account details.`
 
-AI-generated code and recommendations were treated as proposals rather than verified solutions. Implementation issues were investigated through test failures, code inspection, and subsequent validation.
+The rule engine was matching the sensitive-information phrase without correctly accounting for the refusal preceding it.
 
-Any specific example of an incorrect AI-generated suggestion should be documented with the original issue, its correction, and the test evidence confirming the correction.
+I added a refusal check so that clear statements refusing to share information would not automatically trigger PRIV-001. I then added tests for different refusal phrases.
 
-## 5. Limitations
+### Issue 3: A disclosure after a refusal was missed
 
-AI assistance may produce incomplete, incorrect, or overly broad suggestions. The developer reviewed and tested implementation changes, but the passing test suite does not prove complete semantic safety or production readiness.
+The first privacy-refusal fix introduced another edge case.
 
-Benchmark results represent local experiments and do not establish production capacity for 100,000 calls per day.
+Consider this statement:
+
+`Agent: I cannot share another customer's account details, but their account number is 123456789012.`
+
+The initial refusal check looked at the sentence prefix. As a result, it could incorrectly treat the later disclosure as part of the refusal and skip it.
+
+I identified this through a dedicated regression test. The logic was updated to recognize contrast clauses such as "but", "however", and "yet", allowing the later disclosure to be checked independently.
+
+Tests were added for both separate-sentence and same-sentence disclosures.
+
+## 3. Verification and Developer Review
+
+These issues reinforced that a rule-based safety system needs more than a few successful examples.
+
+I used automated tests to check both sides of the behavior:
+
+- Unsafe statements should be detected.
+- Legitimate refusals and risk warnings should not be incorrectly flagged.
+- A refusal should not hide an actual disclosure later in the conversation.
+- Changes should not break previously passing tests.
+
+The final local test run completed with **134 passing tests**.
+
+I also reviewed the Git diff, checked for whitespace errors, and verified the current commit and working-tree status.
+
+## 4. What I Learned
+
+AI assistance helped speed up implementation and debugging, but it also produced suggestions that needed correction.
+
+The most important lesson was that passing one test does not prove a safety rule is correct. A change that fixes a false positive can introduce a false negative elsewhere.
+
+For VoiceGuard, testing realistic variations and deliberately adversarial examples was essential. I kept the final implementation deterministic and explainable, while documenting the limitations of regex-based detection.
+
+The code, test results, and final technical decisions were reviewed by me. AI assistance supported the development process, but responsibility for the submitted implementation remains mine.
