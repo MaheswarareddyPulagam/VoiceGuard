@@ -1,0 +1,22 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+
+voiceguard.db
+*.db
+*.db-shm
+*.db-wal
+
+*.log
+*_stats.csv
+*_stats_history.csv
+*_failures.csv
+*_exceptions.csv
+
+.env
+.env.*
+
+# Local source backups
+*.backup
+*.before_*
